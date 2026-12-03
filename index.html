@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mural AR</title>
+<style>
+*{box-sizing:border-box} html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000;font-family:Arial,sans-serif}
+#ui{position:fixed;inset:0;z-index:5;pointer-events:none}
+.panel{position:absolute;left:14px;right:14px;bottom:14px;background:rgba(15,15,15,.82);backdrop-filter:blur(10px);border-radius:16px;padding:12px;color:#fff;pointer-events:auto}
+button{border:0;border-radius:10px;padding:11px 14px;background:#fff;color:#111;font-weight:700;font-size:14px}
+button.secondary{background:#333;color:#fff}
+button.active{background:#35c46a;color:#fff}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.row+.row{margin-top:8px}
+label{font-size:12px;color:#ccc;display:block;margin-bottom:4px}
+input[type=file]{display:none}
+.range{width:100%}
+#status{position:absolute;top:14px;left:14px;right:14px;background:rgba(0,0,0,.68);color:#fff;padding:10px 12px;border-radius:12px;text-align:center;font-size:13px}
+#start{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:#101010;color:#fff;pointer-events:auto}
+#start .card{max-width:340px;margin:20px;padding:24px;border-radius:18px;background:#202020;text-align:center}
+#start h1{margin:0 0 10px;font-size:25px} #start p{color:#bbb;line-height:1.45;font-size:14px}
+#start button{font-size:16px;padding:14px 22px;margin-top:8px}
+#xr{width:100%;height:100%;display:block}
+.small{font-size:11px;color:#aaa;line-height:1.35;margin-top:7px}
+</style>
+</head>
+<body>
+<div id="xr"></div>
+
+<div id="ui">
+  <div id="status">Pulsa «Iniciar AR» y apunta a una pared.</div>
+  <div class="panel" id="controls" style="display:none">
+    <div class="row">
+      <label style="flex:1">Dibujo</label>
+      <label>
+        <input id="file" type="file" accept="image/png,image/jpeg,image/webp">
+        <button id="loadBtn">Cargar dibujo</button>
+      </label>
+      <button id="lockBtn" class="secondary">🔓 Ajustar</button>
+    </div>
+    <div class="row">
+      <button id="smaller">− Tamaño</button>
+      <button id="bigger">+ Tamaño</button>
+      <button id="left">←</button>
+      <button id="right">→</button>
+      <button id="up">↑</button>
+      <button id="down">↓</button>
+    </div>
+    <div class="row">
+      <div style="flex:1">
+        <label>Opacidad <span id="opacityValue">55%</span></label>
+        <input id="opacity" class="range" type="range" min="0.05" max="1" step="0.01" value="0.55">
+      </div>
+    </div>
+    <div class="row">
+      <button id="reset" class="secondary">Recolocar</button>
+      <button id="hide" class="secondary">Ocultar controles</button>
+    </div>
+    <div class="small">
+      Primero apunta a una pared y toca la pantalla sobre ella. El dibujo se coloca perpendicular a la superficie detectada.
+    </div>
+  </div>
+</div>
+
+<div id="start">
+  <div class="card">
+    <h1>🎨 Mural AR</h1>
+    <p>Coloca un boceto sobre una pared usando la cámara del teléfono. El dibujo queda anclado espacialmente mientras te mueves.</p>
+    <button id="startBtn">Iniciar AR</button>
+    <div class="small">Necesitas un teléfono compatible con WebXR/ARCore y abrir esta página mediante HTTPS.</div>
+  </div>
+</div>
+
+<script type="module">
+import * as THREE from "https://unpkg.com/three@0.160.0/build/three.module.js";
+import { ARButton } from "https://unpkg.com/three@0.160.0/examples/jsm/webxr/ARButton.js";
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, 0.01, 20);
+const renderer = new THREE.WebGLRenderer({antialias:true, alpha:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(innerWidth,innerHeight);
+renderer.xr.enabled = true;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.setAnimationLoop(render);
+document.querySelector("#xr").appendChild(renderer.domElement);
+
+const hemi = new THREE.HemisphereLight(0xffffff,0x444444,1.5);
+scene.add(hemi);
+
+const reticle = new THREE.Mesh(
+  new THREE.RingGeometry(0.06,0.075,32),
+  new THREE.MeshBasicMaterial({color:0xffffff})
+);
+reticle.rotation.x = -Math.PI/2;
+reticle.matrixAutoUpdate = false;
+reticle.visible = false;
+scene.add(reticle);
+
+const group = new THREE.Group();
+group.visible = false;
+scene.add(group);
+
+const textureLoader = new THREE.TextureLoader();
+let texture = textureLoader.load("boceto.png");
+texture.colorSpace = THREE.SRGBColorSpace;
+let material = new THREE.MeshBasicMaterial({map:texture,transparent:true,opacity:.55,side:THREE.DoubleSide,depthWrite:false});
+let mesh = new THREE.Mesh(new THREE.PlaneGeometry(1,1),material);
+group.add(mesh);
+
+let baseWidth = 1.0;
+let locked = false;
+let hitSource = null;
+let hitSourceRequested = false;
+let referenceSpace = null;
+let localRef = null;
+
+function setStatus(t){document.querySelector("#status").textContent=t;}
+function setOpacity(v){material.opacity=Number(v); document.querySelector("#opacityValue").textContent=Math.round(v*100)+"%";}
+function size(s){mesh.scale.set(baseWidth*s,baseWidth*s,1);}
+function moveLocal(x,y){mesh.position.x += x; mesh.position.y += y;}
+
+document.querySelector("#startBtn").onclick=async()=>{
+  const supported = await navigator.xr?.isSessionSupported?.("immersive-ar");
+  if(!supported){setStatus("Este teléfono/navegador no ofrece WebXR AR."); return;}
+  document.querySelector("#start").style.display="none";
+  document.querySelector("#controls").style.display="block";
+
+  const button = ARButton.createButton(renderer,{
+    requiredFeatures:["hit-test"],
+    optionalFeatures:["dom-overlay","anchors"],
+    domOverlay:{root:document.body}
+  });
+  button.style.display="none";
+  document.body.appendChild(button);
+  button.click();
+};
+
+renderer.xr.addEventListener("sessionstart", async()=>{
+  const session = renderer.xr.getSession();
+  referenceSpace = await session.requestReferenceSpace("local");
+  localRef = referenceSpace;
+  hitSourceRequested = false;
+  setStatus("Buscando una pared… mueve lentamente el teléfono.");
+});
+
+renderer.xr.addEventListener("sessionend",()=>{
+  if(hitSource){hitSource.cancel();hitSource=null;}
+});
+
+renderer.setAnimationLoop(function(timestamp,frame){
+  if(frame && renderer.xr.isPresenting){
+    const session=renderer.xr.getSession();
+
+    if(!hitSourceRequested){
+      session.requestReferenceSpace("viewer").then(space=>
+        session.requestHitTestSource({space})
+      ).then(source=>{
+        hitSource=source;
+      }).catch(()=>{});
+      hitSourceRequested=true;
+    }
+
+    if(hitSource && localRef){
+      const hits=frame.getHitTestResults(hitSource);
+      if(hits.length){
+        const pose=hits[0].getPose(localRef);
+        reticle.visible=true;
+        reticle.matrix.fromArray(pose.transform.matrix);
+      } else reticle.visible=false;
+    }
+  }
+  renderer.render(scene,camera);
+});
+
+renderer.domElement.addEventListener("click", async()=>{
+  if(locked || !reticle.visible) return;
+
+  group.visible=true;
+  group.matrixAutoUpdate=false;
+  group.matrix.copy(reticle.matrix);
+
+  // Offset mínimo para evitar z-fighting con la pared.
+  const normal = new THREE.Vector3(0,0,1).applyQuaternion(
+    new THREE.Quaternion().setFromRotationMatrix(reticle.matrix)
+  );
+  const p = new THREE.Vector3().setFromMatrixPosition(reticle.matrix);
+  p.add(normal.multiplyScalar(0.002));
+  group.position.copy(p);
+
+  // El retículo está horizontal por defecto; convertimos el plano
+  // para que quede orientado hacia la superficie detectada.
+  group.quaternion.setFromRotationMatrix(reticle.matrix);
+  group.scale.set(1,1,1);
+
+  setStatus("Dibujo colocado. Ajusta tamaño y posición.");
+});
+
+document.querySelector("#opacity").oninput=e=>setOpacity(e.target.value);
+document.querySelector("#bigger").onclick=()=>{if(!locked) group.scale.multiplyScalar(1.1)};
+document.querySelector("#smaller").onclick=()=>{if(!locked) group.scale.multiplyScalar(.9)};
+document.querySelector("#left").onclick=()=>{if(!locked) moveLocal(-.03,0)};
+document.querySelector("#right").onclick=()=>{if(!locked) moveLocal(.03,0)};
+document.querySelector("#up").onclick=()=>{if(!locked) moveLocal(0,.03)};
+document.querySelector("#down").onclick=()=>{if(!locked) moveLocal(0,-.03)};
+
+document.querySelector("#lockBtn").onclick=()=>{
+  locked=!locked;
+  const b=document.querySelector("#lockBtn");
+  b.textContent=locked?"🔒 Fijado":"🔓 Ajustar";
+  b.classList.toggle("active",locked);
+  setStatus(locked?"Dibujo fijado a la pared.":"Modo ajuste.");
+};
+
+document.querySelector("#reset").onclick=()=>{
+  group.visible=false;
+  locked=false;
+  document.querySelector("#lockBtn").textContent="🔓 Ajustar";
+  document.querySelector("#lockBtn").classList.remove("active");
+  setStatus("Apunta a la pared y toca para colocarlo de nuevo.");
+};
+
+document.querySelector("#hide").onclick=()=>{
+  const p=document.querySelector("#controls");
+  p.style.display="none";
+  const b=document.createElement("button");
+  b.id="showControls"; b.textContent="⚙ Controles";
+  b.style.cssText="position:fixed;right:14px;bottom:14px;z-index:10";
+  b.onclick=()=>{p.style.display="block";b.remove()};
+  document.body.appendChild(b);
+};
+
+document.querySelector("#loadBtn").onclick=()=>document.querySelector("#file").click();
+document.querySelector("#file").onchange=e=>{
+  const f=e.target.files[0]; if(!f)return;
+  const url=URL.createObjectURL(f);
+  textureLoader.load(url,t=>{
+    t.colorSpace=THREE.SRGBColorSpace;
+    material.map=t;
+    material.needsUpdate=true;
+    setStatus("Nuevo dibujo cargado.");
+  });
+};
+
+addEventListener("resize",()=>{
+  camera.aspect=innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight);
+});
+</script>
+</body>
+</html>
