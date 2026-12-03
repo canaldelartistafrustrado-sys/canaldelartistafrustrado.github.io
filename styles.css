@@ -38,9 +38,10 @@ html, body {
   top: max(14px, env(safe-area-inset-top));
   left: 14px;
   right: 14px;
-  background: rgba(12, 12, 16, 0.78);
+  background: rgba(12, 12, 16, 0.82);
+  -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   padding: 10px 14px;
   border-radius: 12px;
   text-align: center;
@@ -57,6 +58,8 @@ html, body {
   justify-content: center;
   pointer-events: auto;
   touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 #fallback-stage {
@@ -69,11 +72,13 @@ html, body {
 }
 
 #fallback-sketch {
-  max-width: 80vw;
-  max-height: 70vh;
+  max-width: 82vw;
+  max-height: 72vh;
   opacity: 0.6;
   transform-origin: center center;
+  -webkit-user-select: none;
   user-select: none;
+  -webkit-touch-callout: none;
   will-change: transform, opacity, filter;
 }
 
@@ -82,7 +87,8 @@ html, body {
   left: 14px;
   right: 14px;
   bottom: max(14px, env(safe-area-inset-bottom));
-  background: rgba(15, 15, 20, 0.88);
+  background: rgba(15, 15, 20, 0.9);
+  -webkit-backdrop-filter: blur(14px);
   backdrop-filter: blur(14px);
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 18px;
@@ -125,6 +131,7 @@ button {
   font-weight: 700;
   font-size: 13px;
   cursor: pointer;
+  touch-action: manipulation;
   transition: transform 0.08s ease, opacity 0.15s ease;
 }
 

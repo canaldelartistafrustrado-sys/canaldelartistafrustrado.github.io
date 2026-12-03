@@ -1,17 +1,18 @@
 import * as THREE from "three";
 import { ARButton } from "three/addons/webxr/ARButton.js";
 
+const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+  (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
 const state = {
-  mode: null, // "xr" | "camera"
+  mode: null,
   locked: false,
   opacity: 0.6,
   inverted: false,
-  // Estado para modo cámara (2D)
   camX: 0,
   camY: 0,
   camScale: 1,
   camRot: 0,
-  // Estado para modo WebXR (3D)
   xrPlaced: false,
   hitTestSource: null,
   hitTestRequested: false,
@@ -31,16 +32,23 @@ const el = {
   opacityRange: document.getElementById("opacity-range"),
   opacityVal: document.getElementById("opacity-val"),
   btnLock: document.getElementById("btn-lock"),
-  btnInvert: document.getElementById("btn-invert")
+  btnInvert: document.getElementById("btn-invert"),
+  btnStartXr: document.getElementById("btn-start-xr"),
+  btnStartCam: document.getElementById("btn-start-cam")
 };
 
 function setStatus(msg) {
   el.status.textContent = msg;
 }
 
-// ==========================================
-// 1. CONFIGURACIÓN THREE.JS & WEBXR
-// ==========================================
+if (isIOS) {
+  el.btnStartCam.classList.remove("secondary");
+  el.btnStartCam.classList.add("primary");
+  el.btnStartXr.classList.remove("primary");
+  el.btnStartXr.classList.add("secondary");
+  el.btnStartXr.textContent = "AR Espacial WebXR (Solo Android)";
+}
+
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.01, 20);
 
@@ -53,7 +61,6 @@ el.xrContainer.appendChild(renderer.domElement);
 
 scene.add(new THREE.HemisphereLight(0xffffff, 0x555555, 1.5));
 
-// Retículo de detección de superficie
 const reticleGeo = new THREE.RingGeometry(0.055, 0.075, 36);
 reticleGeo.rotateX(-Math.PI / 2);
 const reticle = new THREE.Mesh(
@@ -64,12 +71,10 @@ reticle.matrixAutoUpdate = false;
 reticle.visible = false;
 scene.add(reticle);
 
-// Grupo y plano del boceto 3D
 const artGroup = new THREE.Group();
 artGroup.visible = false;
 scene.add(artGroup);
 
-const textureLoader = new THREE.TextureLoader();
 const artMaterial = new THREE.MeshBasicMaterial({
   transparent: true,
   opacity: state.opacity,
@@ -78,29 +83,101 @@ const artMaterial = new THREE.MeshBasicMaterial({
 });
 
 const artMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), artMaterial);
-// Orientar plano paralelo a la superficie detectada por el retículo
 artMesh.rotation.x = -Math.PI / 2;
 artGroup.add(artMesh);
 
-function applyTextureAspect(tex) {
+function createResizedCanvasFromImage(imgElement, maxDim = 2048) {
+  const natW = imgElement.naturalWidth || imgElement.width || 1024;
+  const natH = imgElement.naturalHeight || imgElement.height || 1024;
+  let targetW = natW;
+  let targetH = natH;
+
+  if (natW > maxDim || natH > maxDim) {
+    if (natW >= natH) {
+      targetW = maxDim;
+      targetH = Math.round((natH * maxDim) / natW);
+    } else {
+      targetH = maxDim;
+      targetW = Math.round((natW * maxDim) / natH);
+    }
+  }
+
+  const canvas = document.createElement("canvas");
+  canvas.width = targetW;
+  canvas.height = targetH;
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(imgElement, 0, 0, targetW, targetH);
+  return { canvas, width: targetW, height: targetH };
+}
+
+function applyCanvasTo3D(canvas, width, height) {
+  const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+
+  if (artMaterial.map) {
+    artMaterial.map.dispose();
+  }
   artMaterial.map = tex;
   artMaterial.needsUpdate = true;
 
-  if (tex.image && tex.image.width && tex.image.height) {
-    const aspect = tex.image.width / tex.image.height;
-    artMesh.geometry.dispose();
-    if (aspect >= 1) {
-      artMesh.geometry = new THREE.PlaneGeometry(1, 1 / aspect);
-    } else {
-      artMesh.geometry = new THREE.PlaneGeometry(aspect, 1);
-    }
+  const aspect = width / height;
+  artMesh.geometry.dispose();
+  if (aspect >= 1) {
+    artMesh.geometry = new THREE.PlaneGeometry(1, 1 / aspect);
+  } else {
+    artMesh.geometry = new THREE.PlaneGeometry(aspect, 1);
   }
 }
 
-textureLoader.load("boceto.png", applyTextureAspect);
+function loadImageUniversal(sourceUrl, label = "boceto") {
+  const tempImg = new Image();
+  tempImg.crossOrigin = "anonymous";
 
-// Botón nativo de Three.js (oculto, disparado por nuestro botón)
+  tempImg.onload = () => {
+    try {
+      const { canvas, width, height } = createResizedCanvasFromImage(tempImg, 2048);
+      el.sketchImg.src = canvas.toDataURL("image/png");
+      updateFallbackTransform();
+      applyCanvasTo3D(canvas, width, height);
+      setStatus(`Dibujo cargado: ${label}`);
+    } catch (err) {
+      setStatus(`No se pudo procesar la imagen (${label}). Prueba otro archivo.`);
+    }
+  };
+
+  tempImg.onerror = () => {
+    if (sourceUrl === "boceto.png") {
+      const fallbackCanvas = document.createElement("canvas");
+      fallbackCanvas.width = 800;
+      fallbackCanvas.height = 800;
+      const ctx = fallbackCanvas.getContext("2d");
+      ctx.strokeStyle = "#000000";
+      ctx.lineWidth = 12;
+      ctx.strokeRect(40, 40, 720, 720);
+      ctx.beginPath();
+      ctx.moveTo(40, 40);
+      ctx.lineTo(760, 760);
+      ctx.moveTo(760, 40);
+      ctx.lineTo(40, 760);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(400, 400, 150, 0, Math.PI * 2);
+      ctx.stroke();
+
+      el.sketchImg.src = fallbackCanvas.toDataURL("image/png");
+      applyCanvasTo3D(fallbackCanvas, 800, 800);
+      setStatus("Boceto inicial listo. Pulsa «Cargar dibujo» para subir el tuyo.");
+    } else {
+      setStatus(`Error al abrir "${label}". Usa formato PNG o JPG.`);
+    }
+  };
+
+  tempImg.src = sourceUrl;
+}
+
+loadImageUniversal("boceto.png", "boceto.png");
+
 const hiddenArBtn = ARButton.createButton(renderer, {
   requiredFeatures: ["hit-test"],
   optionalFeatures: ["dom-overlay"],
@@ -161,7 +238,6 @@ renderer.setAnimationLoop((timestamp, frame) => {
   renderer.render(scene, camera);
 });
 
-// Colocar boceto en 3D al tocar la pantalla
 renderer.domElement.addEventListener("click", () => {
   if (state.mode !== "xr" || state.locked || !reticle.visible) return;
 
@@ -170,7 +246,6 @@ renderer.domElement.addEventListener("click", () => {
   const scl = new THREE.Vector3();
   reticle.matrix.decompose(pos, quat, scl);
 
-  // Elevar 3mm sobre la normal de la superficie para evitar parpadeo (z-fighting)
   const normal = new THREE.Vector3(0, 1, 0).applyQuaternion(quat);
   pos.addScaledVector(normal, 0.003);
 
@@ -185,15 +260,29 @@ renderer.domElement.addEventListener("click", () => {
   setStatus("Boceto anclado en 3D. Ajusta escala, posición o pulsa Fijar.");
 });
 
-// ==========================================
-// 2. MODO CALCO RÁPIDO (CÁMARA 2D UNIVERSAL)
-// ==========================================
 async function startCameraFallback() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    setStatus("Este navegador no permite acceso a la cámara. Abre el enlace en Safari o Chrome con HTTPS.");
+    return;
+  }
+
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: "environment" } },
-      audio: false
-    });
+    let stream = null;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: "environment" } },
+        audio: false
+      });
+    } catch (_) {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "environment" },
+        audio: false
+      });
+    }
+
+    el.video.setAttribute("playsinline", "");
+    el.video.setAttribute("webkit-playsinline", "");
+    el.video.muted = true;
     el.video.srcObject = stream;
     await el.video.play();
 
@@ -202,51 +291,59 @@ async function startCameraFallback() {
     el.controls.classList.remove("hidden");
     el.hudFallback.classList.remove("hidden");
     el.xrContainer.classList.add("hidden");
-    el.modeBadge.textContent = "Calco Rápido";
+    el.modeBadge.textContent = isIOS ? "Calco iPhone" : "Calco Rápido";
     updateFallbackTransform();
     setStatus("Arrastra con 1 dedo o pellizca con 2 dedos para encuadrar en tu muro.");
   } catch (err) {
-    setStatus("No se pudo acceder a la cámara. Revisa los permisos del navegador y usa HTTPS.");
+    setStatus("Permite el acceso a la cámara en Ajustes > Safari/Navegador y verifica que uses HTTPS.");
   }
 }
 
 function updateFallbackTransform() {
-  el.sketchImg.style.transform = `translate(${state.camX}px, ${state.camY}px) scale(${state.camScale}) rotate(${state.camRot}deg)`;
+  const transformValue = `translate3d(${state.camX}px, ${state.camY}px, 0) scale(${state.camScale}) rotate(${state.camRot}deg)`;
+  el.sketchImg.style.webkitTransform = transformValue;
+  el.sketchImg.style.transform = transformValue;
   el.sketchImg.style.opacity = state.opacity;
-  el.sketchImg.style.filter = state.inverted ? "invert(1)" : "none";
+  const filterValue = state.inverted ? "invert(1)" : "none";
+  el.sketchImg.style.webkitFilter = filterValue;
+  el.sketchImg.style.filter = filterValue;
 }
 
-// Gestos táctiles (arrastrar + pellizco para escalar/rotar) en modo cámara
-let activePointers = new Map();
 let prevPinchDist = null;
 let prevPinchAngle = null;
 let lastSinglePos = null;
 
-el.hudFallback.addEventListener("pointerdown", (e) => {
+function handleTouchStart(e) {
   if (state.locked) return;
-  activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  if (activePointers.size === 1) {
-    lastSinglePos = { x: e.clientX, y: e.clientY };
-  } else if (activePointers.size === 2) {
-    const pts = Array.from(activePointers.values());
-    prevPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
-    prevPinchAngle = Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x);
+  if (e.touches.length === 1) {
+    lastSinglePos = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    prevPinchDist = null;
+    prevPinchAngle = null;
+  } else if (e.touches.length >= 2) {
+    e.preventDefault();
+    const t0 = e.touches[0];
+    const t1 = e.touches[1];
+    prevPinchDist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+    prevPinchAngle = Math.atan2(t1.clientY - t0.clientY, t1.clientX - t0.clientX);
+    lastSinglePos = null;
   }
-});
+}
 
-el.hudFallback.addEventListener("pointermove", (e) => {
-  if (state.locked || !activePointers.has(e.pointerId)) return;
-  activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-
-  if (activePointers.size === 1 && lastSinglePos) {
-    state.camX += e.clientX - lastSinglePos.x;
-    state.camY += e.clientY - lastSinglePos.y;
-    lastSinglePos = { x: e.clientX, y: e.clientY };
+function handleTouchMove(e) {
+  if (state.locked) return;
+  if (e.touches.length === 1 && lastSinglePos) {
+    e.preventDefault();
+    const t0 = e.touches[0];
+    state.camX += t0.clientX - lastSinglePos.x;
+    state.camY += t0.clientY - lastSinglePos.y;
+    lastSinglePos = { x: t0.clientX, y: t0.clientY };
     updateFallbackTransform();
-  } else if (activePointers.size === 2) {
-    const pts = Array.from(activePointers.values());
-    const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
-    const angle = Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x);
+  } else if (e.touches.length >= 2) {
+    e.preventDefault();
+    const t0 = e.touches[0];
+    const t1 = e.touches[1];
+    const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+    const angle = Math.atan2(t1.clientY - t0.clientY, t1.clientX - t0.clientX);
 
     if (prevPinchDist) {
       state.camScale = Math.max(0.1, Math.min(8, state.camScale * (dist / prevPinchDist)));
@@ -258,29 +355,30 @@ el.hudFallback.addEventListener("pointermove", (e) => {
     prevPinchAngle = angle;
     updateFallbackTransform();
   }
-});
+}
 
-function clearPointer(e) {
-  activePointers.delete(e.pointerId);
-  if (activePointers.size < 2) {
+function handleTouchEnd(e) {
+  if (e.touches.length === 1) {
+    lastSinglePos = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    prevPinchDist = null;
+    prevPinchAngle = null;
+  } else if (e.touches.length === 0) {
+    lastSinglePos = null;
     prevPinchDist = null;
     prevPinchAngle = null;
   }
-  if (activePointers.size === 1) {
-    const remaining = Array.from(activePointers.values())[0];
-    lastSinglePos = { x: remaining.x, y: remaining.y };
-  } else {
-    lastSinglePos = null;
-  }
 }
 
-el.hudFallback.addEventListener("pointerup", clearPointer);
-el.hudFallback.addEventListener("pointercancel", clearPointer);
+el.hudFallback.addEventListener("touchstart", handleTouchStart, { passive: false });
+el.hudFallback.addEventListener("touchmove", handleTouchMove, { passive: false });
+el.hudFallback.addEventListener("touchend", handleTouchEnd);
+el.hudFallback.addEventListener("touchcancel", handleTouchEnd);
 
-// ==========================================
-// 3. CONTROLES DE INTERFAZ UNIFICADOS
-// ==========================================
-document.getElementById("btn-start-xr").addEventListener("click", async () => {
+el.btnStartXr.addEventListener("click", async () => {
+  if (isIOS) {
+    setStatus("En iPhone usa «Modo Calco Rápido» (Safari no soporta WebXR inmersivo; usa la cámara en vivo).");
+    return;
+  }
   if (!navigator.xr || !navigator.xr.isSessionSupported) {
     setStatus("Tu navegador no soporta WebXR. Usa «Modo Calco Rápido».");
     return;
@@ -297,19 +395,28 @@ document.getElementById("btn-start-xr").addEventListener("click", async () => {
   hiddenArBtn.click();
 });
 
-document.getElementById("btn-start-cam").addEventListener("click", startCameraFallback);
+el.btnStartCam.addEventListener("click", startCameraFallback);
 
-document.getElementById("btn-load").addEventListener("click", () => el.fileInput.click());
+document.getElementById("btn-load").addEventListener("click", () => {
+  el.fileInput.click();
+});
 
 el.fileInput.addEventListener("change", (e) => {
   const file = e.target.files?.[0];
   if (!file) return;
-  const url = URL.createObjectURL(file);
-  el.sketchImg.src = url;
-  textureLoader.load(url, (tex) => {
-    applyTextureAspect(tex);
-    setStatus(`Dibujo cargado: ${file.name}`);
-  });
+
+  setStatus(`Cargando ${file.name}...`);
+  const reader = new FileReader();
+  reader.onload = (ev) => {
+    if (ev.target?.result) {
+      loadImageUniversal(ev.target.result, file.name);
+    }
+  };
+  reader.onerror = () => {
+    setStatus(`No se pudo leer el archivo ${file.name}.`);
+  };
+  reader.readAsDataURL(file);
+  e.target.value = "";
 });
 
 el.opacityRange.addEventListener("input", (e) => {

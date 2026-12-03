@@ -12,14 +12,14 @@
 </head>
 <body>
   <div id="xr-container"></div>
-  <video id="fallback-video" playsinline autoplay muted></video>
+  <video id="fallback-video" playsinline webkit-playsinline autoplay muted></video>
 
   <div id="ui-overlay">
     <div id="status-bar">Listo. Elige un modo para proyectar tu boceto en el muro.</div>
 
     <div id="hud-fallback" class="hidden">
       <div id="fallback-stage">
-        <img id="fallback-sketch" src="boceto.png" alt="Boceto en muro" draggable="false">
+        <img id="fallback-sketch" alt="Boceto en muro" draggable="false">
       </div>
     </div>
 
@@ -27,7 +27,7 @@
       <div class="row space-between">
         <span class="badge" id="mode-badge">Modo AR</span>
         <div class="row gap-sm">
-          <input id="file-input" type="file" accept="image/png,image/jpeg,image/webp">
+          <input id="file-input" type="file" accept="image/*">
           <button id="btn-load" type="button">Cargar dibujo</button>
           <button id="btn-lock" type="button" class="secondary">🔓 Ajustar</button>
         </div>
@@ -68,11 +68,11 @@
       <p>Proyecta y escala tus bocetos sobre una pared usando la cámara de tu teléfono.</p>
       <div class="start-actions">
         <button id="btn-start-xr" type="button" class="primary">Iniciar AR Espacial (WebXR)</button>
-        <button id="btn-start-cam" type="button" class="secondary">Modo Calco Rápido (Cámara)</button>
+        <button id="btn-start-cam" type="button" class="secondary">Modo Calco Rápido (iPhone y Android)</button>
       </div>
       <p class="hint">
         <strong>AR Espacial:</strong> ancla el dibujo en 3D sobre el muro (Android Chrome con ARCore + HTTPS).<br>
-        <strong>Calco Rápido:</strong> funciona en cualquier teléfono (iPhone o Android) superponiendo el boceto con transparencia y pellizco/gestos.
+        <strong>Calco Rápido:</strong> funciona en <strong>iPhone (Safari) y Android</strong> superponiendo el boceto sobre la cámara en vivo con gestos de 1 y 2 dedos.
       </p>
     </div>
   </div>
