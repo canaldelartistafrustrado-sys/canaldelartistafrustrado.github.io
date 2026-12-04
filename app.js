@@ -16,7 +16,8 @@ const state = {
   xrPlaced: false,
   hitTestSource: null,
   hitTestRequested: false,
-  localRefSpace: null
+  localRefSpace: null,
+  currentObjectUrl: null
 };
 
 const el = {
@@ -86,7 +87,7 @@ const artMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), artMaterial);
 artMesh.rotation.x = -Math.PI / 2;
 artGroup.add(artMesh);
 
-function createResizedCanvasFromImage(imgElement, maxDim = 2048) {
+function createResizedCanvasFromImage(imgElement, maxDim = 1280) {
   const natW = imgElement.naturalWidth || imgElement.width || 1024;
   const natH = imgElement.naturalHeight || imgElement.height || 1024;
   let targetW = natW;
@@ -130,47 +131,54 @@ function applyCanvasTo3D(canvas, width, height) {
   }
 }
 
-function loadImageUniversal(sourceUrl, label = "boceto") {
+function loadImageUniversal(sourceUrl, label = "boceto", revokeAfter = false) {
   const tempImg = new Image();
   tempImg.crossOrigin = "anonymous";
 
   tempImg.onload = () => {
     try {
-      const { canvas, width, height } = createResizedCanvasFromImage(tempImg, 2048);
+      const { canvas, width, height } = createResizedCanvasFromImage(tempImg, 1280);
       el.sketchImg.src = canvas.toDataURL("image/png");
       updateFallbackTransform();
       applyCanvasTo3D(canvas, width, height);
       setStatus(`Dibujo cargado: ${label}`);
     } catch (err) {
-      setStatus(`No se pudo procesar la imagen (${label}). Prueba otro archivo.`);
+      el.sketchImg.src = sourceUrl;
+      updateFallbackTransform();
+      setStatus(`Dibujo cargado en vista rápida: ${label}`);
+    } finally {
+      if (revokeAfter) {
+        setTimeout(() => URL.revokeObjectURL(sourceUrl), 2000);
+      }
     }
   };
 
   tempImg.onerror = () => {
-    if (sourceUrl === "boceto.png") {
-      const fallbackCanvas = document.createElement("canvas");
-      fallbackCanvas.width = 800;
-      fallbackCanvas.height = 800;
-      const ctx = fallbackCanvas.getContext("2d");
-      ctx.strokeStyle = "#000000";
-      ctx.lineWidth = 12;
-      ctx.strokeRect(40, 40, 720, 720);
-      ctx.beginPath();
-      ctx.moveTo(40, 40);
-      ctx.lineTo(760, 760);
-      ctx.moveTo(760, 40);
-      ctx.lineTo(40, 760);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(400, 400, 150, 0, Math.PI * 2);
-      ctx.stroke();
-
-      el.sketchImg.src = fallbackCanvas.toDataURL("image/png");
-      applyCanvasTo3D(fallbackCanvas, 800, 800);
-      setStatus("Boceto inicial listo. Pulsa «Cargar dibujo» para subir el tuyo.");
-    } else {
-      setStatus(`Error al abrir "${label}". Usa formato PNG o JPG.`);
+    if (revokeAfter) {
+      URL.revokeObjectURL(sourceUrl);
     }
+    const fallbackCanvas = document.createElement("canvas");
+    fallbackCanvas.width = 800;
+    fallbackCanvas.height = 800;
+    const ctx = fallbackCanvas.getContext("2d");
+    ctx.strokeStyle = "#000000";
+    ctx.lineWidth = 12;
+    ctx.strokeRect(40, 40, 720, 720);
+    ctx.beginPath();
+    ctx.moveTo(40, 40);
+    ctx.lineTo(760, 760);
+    ctx.moveTo(760, 40);
+    ctx.lineTo(40, 760);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(400, 400, 150, 0, Math.PI * 2);
+    ctx.stroke();
+
+    el.sketchImg.src = fallbackCanvas.toDataURL("image/png");
+    applyCanvasTo3D(fallbackCanvas, 800, 800);
+    setStatus(sourceUrl === "boceto.png"
+      ? "Boceto inicial listo. Toca «Cargar dibujo» para elegir tu imagen."
+      : `No se pudo abrir "${label}". Prueba PNG o JPG.`);
   };
 
   tempImg.src = sourceUrl;
@@ -397,25 +405,16 @@ el.btnStartXr.addEventListener("click", async () => {
 
 el.btnStartCam.addEventListener("click", startCameraFallback);
 
-document.getElementById("btn-load").addEventListener("click", () => {
-  el.fileInput.click();
-});
+function handleSelectedFile(file) {
+  if (!file) return;
+  setStatus(`Cargando ${file.name}...`);
+  const objectUrl = URL.createObjectURL(file);
+  loadImageUniversal(objectUrl, file.name, true);
+}
 
 el.fileInput.addEventListener("change", (e) => {
   const file = e.target.files?.[0];
-  if (!file) return;
-
-  setStatus(`Cargando ${file.name}...`);
-  const reader = new FileReader();
-  reader.onload = (ev) => {
-    if (ev.target?.result) {
-      loadImageUniversal(ev.target.result, file.name);
-    }
-  };
-  reader.onerror = () => {
-    setStatus(`No se pudo leer el archivo ${file.name}.`);
-  };
-  reader.readAsDataURL(file);
+  handleSelectedFile(file);
   e.target.value = "";
 });
 

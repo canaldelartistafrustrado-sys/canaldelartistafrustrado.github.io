@@ -1,6 +1,6 @@
 # 🎨 Mural AR Studio
 
-Carpeta: `ar final`
+Carpeta: `AR FINAL`
 
 ## Archivos incluidos
 - `index.html`
