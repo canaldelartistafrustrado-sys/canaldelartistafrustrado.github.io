@@ -16,8 +16,7 @@ const state = {
   xrPlaced: false,
   hitTestSource: null,
   hitTestRequested: false,
-  localRefSpace: null,
-  currentObjectUrl: null
+  localRefSpace: null
 };
 
 const el = {
@@ -35,7 +34,8 @@ const el = {
   btnLock: document.getElementById("btn-lock"),
   btnInvert: document.getElementById("btn-invert"),
   btnStartXr: document.getElementById("btn-start-xr"),
-  btnStartCam: document.getElementById("btn-start-cam")
+  btnStartCam: document.getElementById("btn-start-cam"),
+  btnPlaceFront: document.getElementById("btn-place-front")
 };
 
 function setStatus(msg) {
@@ -83,8 +83,7 @@ const artMaterial = new THREE.MeshBasicMaterial({
   depthWrite: false
 });
 
-const artMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), artMaterial);
-artMesh.rotation.x = -Math.PI / 2;
+const artMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 1.2), artMaterial);
 artGroup.add(artMesh);
 
 function createResizedCanvasFromImage(imgElement, maxDim = 1280) {
@@ -125,15 +124,17 @@ function applyCanvasTo3D(canvas, width, height) {
   const aspect = width / height;
   artMesh.geometry.dispose();
   if (aspect >= 1) {
-    artMesh.geometry = new THREE.PlaneGeometry(1, 1 / aspect);
+    artMesh.geometry = new THREE.PlaneGeometry(1.2, 1.2 / aspect);
   } else {
-    artMesh.geometry = new THREE.PlaneGeometry(aspect, 1);
+    artMesh.geometry = new THREE.PlaneGeometry(1.2 * aspect, 1.2);
   }
 }
 
 function loadImageUniversal(sourceUrl, label = "boceto", revokeAfter = false) {
   const tempImg = new Image();
-  tempImg.crossOrigin = "anonymous";
+  if (/^https?:\/\//i.test(sourceUrl)) {
+    tempImg.crossOrigin = "anonymous";
+  }
 
   tempImg.onload = () => {
     try {
@@ -145,7 +146,7 @@ function loadImageUniversal(sourceUrl, label = "boceto", revokeAfter = false) {
     } catch (err) {
       el.sketchImg.src = sourceUrl;
       updateFallbackTransform();
-      setStatus(`Dibujo cargado en vista rápida: ${label}`);
+      setStatus(`Dibujo cargado: ${label}`);
     } finally {
       if (revokeAfter) {
         setTimeout(() => URL.revokeObjectURL(sourceUrl), 2000);
@@ -186,6 +187,49 @@ function loadImageUniversal(sourceUrl, label = "boceto", revokeAfter = false) {
 
 loadImageUniversal("boceto.png", "boceto.png");
 
+function placeArtInFrontOfCamera(distance = 1.6) {
+  if (state.mode !== "xr" || state.locked) return;
+
+  const xrCam = renderer.xr.getCamera(camera);
+  const pos = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+  const forward = new THREE.Vector3(0, 0, -distance);
+
+  xrCam.getWorldPosition(pos);
+  xrCam.getWorldQuaternion(quat);
+  forward.applyQuaternion(quat);
+
+  artGroup.position.copy(pos).add(forward);
+  artGroup.quaternion.copy(quat);
+  artGroup.scale.set(1, 1, 1);
+  artMesh.position.set(0, 0, 0);
+  artMesh.rotation.set(0, 0, 0);
+  artGroup.visible = true;
+  state.xrPlaced = true;
+  setStatus("Boceto colocado frente a la cámara. Ajusta escala, posición o pulsa Fijar.");
+}
+
+function placeArtAtReticle() {
+  if (state.mode !== "xr" || state.locked || !reticle.visible) return;
+
+  const pos = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+  const scl = new THREE.Vector3();
+  reticle.matrix.decompose(pos, quat, scl);
+
+  const normal = new THREE.Vector3(0, 1, 0).applyQuaternion(quat);
+  pos.addScaledVector(normal, 0.005);
+
+  artGroup.position.copy(pos);
+  artGroup.quaternion.copy(quat);
+  artGroup.scale.set(1, 1, 1);
+  artMesh.position.set(0, 0, 0);
+  artMesh.rotation.set(-Math.PI / 2, 0, 0);
+  artGroup.visible = true;
+  state.xrPlaced = true;
+  setStatus("Boceto anclado en 3D. Ajusta escala, posición o pulsa Fijar.");
+}
+
 const hiddenArBtn = ARButton.createButton(renderer, {
   requiredFeatures: ["hit-test"],
   optionalFeatures: ["dom-overlay"],
@@ -199,7 +243,7 @@ renderer.xr.addEventListener("sessionstart", async () => {
   state.localRefSpace = await session.requestReferenceSpace("local");
   state.hitTestRequested = false;
   state.xrPlaced = false;
-  setStatus("Mueve el teléfono lentamente frente a la pared (con buena luz) hasta ver el aro verde.");
+  setStatus("Busca el aro verde o toca «📍 Frente» para colocar el boceto frente a ti.");
 });
 
 renderer.xr.addEventListener("sessionend", () => {
@@ -224,7 +268,7 @@ renderer.setAnimationLoop((timestamp, frame) => {
       session.requestReferenceSpace("viewer")
         .then((viewerSpace) => session.requestHitTestSource({ space: viewerSpace }))
         .then((source) => { state.hitTestSource = source; })
-        .catch(() => setStatus("Error al iniciar hit-test en este navegador."));
+        .catch(() => setStatus("Sin detección de plano; usa «📍 Frente» para colocar el boceto."));
     }
 
     if (state.hitTestSource && state.localRefSpace) {
@@ -235,7 +279,7 @@ renderer.setAnimationLoop((timestamp, frame) => {
           reticle.visible = !state.locked;
           reticle.matrix.fromArray(pose.transform.matrix);
           if (!state.xrPlaced) {
-            setStatus("Superficie detectada. Toca la pantalla para fijar el boceto.");
+            setStatus("Superficie detectada. Toca la pantalla o «📍 Frente» para fijar.");
           }
         }
       } else {
@@ -246,26 +290,31 @@ renderer.setAnimationLoop((timestamp, frame) => {
   renderer.render(scene, camera);
 });
 
-renderer.domElement.addEventListener("click", () => {
-  if (state.mode !== "xr" || state.locked || !reticle.visible) return;
+document.getElementById("ui-overlay").addEventListener("click", (e) => {
+  if (state.mode !== "xr" || state.locked) return;
+  if (e.target.closest("button, input, label, .panel")) return;
 
-  const pos = new THREE.Vector3();
-  const quat = new THREE.Quaternion();
-  const scl = new THREE.Vector3();
-  reticle.matrix.decompose(pos, quat, scl);
+  if (reticle.visible) {
+    placeArtAtReticle();
+  } else if (!state.xrPlaced) {
+    placeArtInFrontOfCamera(1.6);
+  }
+});
 
-  const normal = new THREE.Vector3(0, 1, 0).applyQuaternion(quat);
-  pos.addScaledVector(normal, 0.003);
-
-  artGroup.position.copy(pos);
-  artGroup.quaternion.copy(quat);
-  artGroup.scale.set(1, 1, 1);
-  artMesh.position.set(0, 0, 0);
-  artMesh.rotation.set(-Math.PI / 2, 0, 0);
-  artGroup.visible = true;
-  state.xrPlaced = true;
-
-  setStatus("Boceto anclado en 3D. Ajusta escala, posición o pulsa Fijar.");
+el.btnPlaceFront.addEventListener("click", () => {
+  if (state.mode === "xr") {
+    state.locked = false;
+    el.btnLock.textContent = "🔓 Ajustar";
+    el.btnLock.classList.remove("active");
+    placeArtInFrontOfCamera(1.6);
+  } else {
+    state.camX = 0;
+    state.camY = 0;
+    state.camScale = 1;
+    state.camRot = 0;
+    updateFallbackTransform();
+    setStatus("Boceto centrado frente a la cámara.");
+  }
 });
 
 async function startCameraFallback() {
@@ -458,8 +507,8 @@ document.getElementById("btn-rot-r").addEventListener("click", () => {
 function nudge(dx, dy) {
   if (state.locked) return;
   if (state.mode === "xr" && artGroup.visible) {
-    artMesh.position.x += dx * 0.03;
-    artMesh.position.z -= dy * 0.03;
+    artMesh.position.x += dx * 0.04;
+    artMesh.position.y += dy * 0.04;
   }
   if (state.mode === "camera") {
     state.camX += dx * 12;
@@ -488,7 +537,7 @@ document.getElementById("btn-reset").addEventListener("click", () => {
   if (state.mode === "xr") {
     artGroup.visible = false;
     state.xrPlaced = false;
-    setStatus("Apunta a la pared y toca para volver a colocar el boceto.");
+    setStatus("Toca «📍 Frente» o busca el aro verde para colocar el boceto.");
   } else {
     state.camX = 0;
     state.camY = 0;

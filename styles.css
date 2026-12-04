@@ -126,7 +126,7 @@ html, body {
 button, .btn-file-visual {
   border: 0;
   border-radius: 10px;
-  padding: 10px 12px;
+  padding: 10px 10px;
   background: #ffffff;
   color: #09090b;
   font-weight: 700;
@@ -173,7 +173,6 @@ button.active {
   border-radius: 8px;
 }
 
-/* Botón nativo superpuesto: el dedo toca directamente el <input type="file"> real */
 .file-btn-wrap {
   position: relative;
   display: inline-flex;
