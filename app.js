@@ -1,5 +1,4 @@
 import * as THREE from "three";
-import { ARButton } from "three/addons/webxr/ARButton.js";
 
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
   (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
@@ -16,7 +15,9 @@ const state = {
   xrPlaced: false,
   hitTestSource: null,
   hitTestRequested: false,
-  localRefSpace: null
+  localRefSpace: null,
+  anchor: null,
+  pendingAnchor: null
 };
 
 const el = {
@@ -74,7 +75,10 @@ scene.add(reticle);
 
 const artGroup = new THREE.Group();
 artGroup.visible = false;
-scene.add(artGroup);
+const anchorGroup = new THREE.Group();
+anchorGroup.matrixAutoUpdate = false;
+scene.add(anchorGroup);
+anchorGroup.add(artGroup);
 
 const artMaterial = new THREE.MeshBasicMaterial({
   transparent: true,
@@ -187,70 +191,130 @@ function loadImageUniversal(sourceUrl, label = "boceto", revokeAfter = false) {
 
 loadImageUniversal("boceto.png", "boceto.png");
 
-function placeArtInFrontOfCamera(distance = 1.6) {
-  if (state.mode !== "xr" || state.locked) return;
-
-  const xrCam = renderer.xr.getCamera(camera);
-  const pos = new THREE.Vector3();
-  const quat = new THREE.Quaternion();
-  const forward = new THREE.Vector3(0, 0, -distance);
-
-  xrCam.getWorldPosition(pos);
-  xrCam.getWorldQuaternion(quat);
-  forward.applyQuaternion(quat);
-
-  artGroup.position.copy(pos).add(forward);
+function placeArt(pos, quat) {
+  anchorGroup.matrix.identity();
+  artGroup.position.copy(pos);
   artGroup.quaternion.copy(quat);
   artGroup.scale.set(1, 1, 1);
   artMesh.position.set(0, 0, 0);
   artMesh.rotation.set(0, 0, 0);
   artGroup.visible = true;
   state.xrPlaced = true;
-  setStatus("Boceto colocado frente a la cámara. Ajusta escala, posición o pulsa Fijar.");
+  clearAnchor();
+  state.pendingAnchor = { pos: pos.clone(), quat: quat.clone() };
+}
+
+function clearAnchor() {
+  if (state.anchor) {
+    try { state.anchor.delete(); } catch (_) {}
+    state.anchor = null;
+  }
+  state.pendingAnchor = null;
+}
+
+function placeArtInFrontOfCamera(distance = 1.6) {
+  if (state.mode !== "xr" || state.locked) return;
+  const xrCam = renderer.xr.getCamera(camera);
+  const pos = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+  xrCam.getWorldPosition(pos);
+  xrCam.getWorldQuaternion(quat);
+  pos.add(new THREE.Vector3(0, 0, -distance).applyQuaternion(quat));
+  placeArt(pos, quat);
+  setStatus("Boceto colocado frente a la cámara. Ajusta y pulsa Fijar.");
 }
 
 function placeArtAtReticle() {
   if (state.mode !== "xr" || state.locked || !reticle.visible) return;
-
   const pos = new THREE.Vector3();
   const quat = new THREE.Quaternion();
   const scl = new THREE.Vector3();
   reticle.matrix.decompose(pos, quat, scl);
 
-  const normal = new THREE.Vector3(0, 1, 0).applyQuaternion(quat);
-  pos.addScaledVector(normal, 0.005);
+  const xrCam = renderer.xr.getCamera(camera);
+  const camPos = new THREE.Vector3();
+  const camQuat = new THREE.Quaternion();
+  xrCam.getWorldPosition(camPos);
+  xrCam.getWorldQuaternion(camQuat);
 
-  artGroup.position.copy(pos);
-  artGroup.quaternion.copy(quat);
-  artGroup.scale.set(1, 1, 1);
-  artMesh.position.set(0, 0, 0);
-  artMesh.rotation.set(-Math.PI / 2, 0, 0);
-  artGroup.visible = true;
-  state.xrPlaced = true;
-  setStatus("Boceto anclado en 3D. Ajusta escala, posición o pulsa Fijar.");
+  // Normal de la superficie, apuntando hacia la cámara
+  const n = new THREE.Vector3(0, 1, 0).applyQuaternion(quat).normalize();
+  if (n.dot(camPos.clone().sub(pos)) < 0) n.negate();
+
+  // Pared: "arriba" del dibujo = arriba del mundo. Suelo/mesa: arriba de la cámara.
+  const up = Math.abs(n.y) < 0.7
+    ? new THREE.Vector3(0, 1, 0)
+    : new THREE.Vector3(0, 1, 0).applyQuaternion(camQuat);
+  const y = up.addScaledVector(n, -up.dot(n)).normalize();
+  const x = new THREE.Vector3().crossVectors(y, n);
+  const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, n));
+
+  pos.addScaledVector(n, 0.003);
+  placeArt(pos, q);
+  setStatus("Boceto colocado. Esperando anclaje...");
 }
 
-const hiddenArBtn = ARButton.createButton(renderer, {
-  requiredFeatures: ["hit-test"],
-  optionalFeatures: ["dom-overlay"],
-  domOverlay: { root: document.body }
-});
-hiddenArBtn.style.display = "none";
-document.body.appendChild(hiddenArBtn);
+function updateAnchor(frame, refSpace) {
+  const p = state.pendingAnchor;
+  if (p) {
+    state.pendingAnchor = null;
+    if (frame.createAnchor) {
+      const t = new XRRigidTransform(
+        { x: p.pos.x, y: p.pos.y, z: p.pos.z },
+        { x: p.quat.x, y: p.quat.y, z: p.quat.z, w: p.quat.w }
+      );
+      frame.createAnchor(t, refSpace)
+        .then((a) => {
+          if (state.pendingAnchor) { a.delete(); return; }
+          state.anchor = a;
+          setStatus("Boceto anclado. Ajusta y pulsa Fijar.");
+        })
+        .catch(() => setStatus("Colocado, pero sin anclaje en este dispositivo."));
+    } else {
+      setStatus("Colocado, pero este navegador no soporta anclas.");
+    }
+  }
+  if (state.anchor) {
+    const pose = frame.getPose(state.anchor.anchorSpace, refSpace);
+    if (pose) {
+      anchorGroup.matrix.fromArray(pose.transform.matrix);
+      artGroup.position.set(0, 0, 0);
+      artGroup.quaternion.identity();
+    }
+  }
+}
 
-renderer.xr.addEventListener("sessionstart", async () => {
-  const session = renderer.xr.getSession();
-  state.localRefSpace = await session.requestReferenceSpace("local");
+async function startXRSession() {
+  const session = await navigator.xr.requestSession("immersive-ar", {
+    requiredFeatures: ["hit-test"],
+    optionalFeatures: ["anchors", "dom-overlay"],
+    domOverlay: { root: document.body }
+  });
+  renderer.xr.setReferenceSpaceType("local");
+  await renderer.xr.setSession(session);
+  session.addEventListener("select", () => {
+    if (state.mode !== "xr" || state.locked) return;
+    if (reticle.visible) placeArtAtReticle();
+    else if (!state.xrPlaced) placeArtInFrontOfCamera(1.6);
+  });
+}
+
+renderer.xr.addEventListener("sessionstart", () => {
+  document.documentElement.classList.add("xr-active");
   state.hitTestRequested = false;
   state.xrPlaced = false;
-  setStatus("Busca el aro verde o toca «📍 Frente» para colocar el boceto frente a ti.");
+  clearAnchor();
+  setStatus("Mueve el teléfono despacio y busca el aro verde, o toca «📍 Frente».");
 });
 
 renderer.xr.addEventListener("sessionend", () => {
+  document.documentElement.classList.remove("xr-active");
   if (state.hitTestSource) {
     state.hitTestSource.cancel();
     state.hitTestSource = null;
   }
+  clearAnchor();
+  state.mode = null;
   state.hitTestRequested = false;
   reticle.visible = false;
   artGroup.visible = false;
@@ -259,46 +323,39 @@ renderer.xr.addEventListener("sessionend", () => {
   setStatus("Sesión AR finalizada.");
 });
 
+el.controls.addEventListener("beforexrselect", (e) => e.preventDefault());
+
 renderer.setAnimationLoop((timestamp, frame) => {
   if (state.mode === "xr" && frame && renderer.xr.isPresenting) {
     const session = renderer.xr.getSession();
+    const refSpace = renderer.xr.getReferenceSpace();
 
     if (!state.hitTestRequested) {
       state.hitTestRequested = true;
       session.requestReferenceSpace("viewer")
-        .then((viewerSpace) => session.requestHitTestSource({ space: viewerSpace }))
+        .then((viewerSpace) => session.requestHitTestSource({
+          space: viewerSpace,
+          entityTypes: ["plane", "point"]
+        }))
         .then((source) => { state.hitTestSource = source; })
-        .catch(() => setStatus("Sin detección de plano; usa «📍 Frente» para colocar el boceto."));
+        .catch(() => setStatus("Sin detección de superficies; usa «📍 Frente»."));
     }
 
-    if (state.hitTestSource && state.localRefSpace) {
+    if (state.hitTestSource && refSpace) {
       const hits = frame.getHitTestResults(state.hitTestSource);
-      if (hits.length > 0) {
-        const pose = hits[0].getPose(state.localRefSpace);
-        if (pose) {
-          reticle.visible = !state.locked;
-          reticle.matrix.fromArray(pose.transform.matrix);
-          if (!state.xrPlaced) {
-            setStatus("Superficie detectada. Toca la pantalla o «📍 Frente» para fijar.");
-          }
-        }
+      const pose = hits.length ? hits[0].getPose(refSpace) : null;
+      if (pose) {
+        reticle.visible = !state.locked;
+        reticle.matrix.fromArray(pose.transform.matrix);
+        if (!state.xrPlaced) setStatus("Superficie detectada. Toca la pantalla para colocar.");
       } else {
         reticle.visible = false;
       }
     }
+
+    if (refSpace) updateAnchor(frame, refSpace);
   }
   renderer.render(scene, camera);
-});
-
-document.getElementById("ui-overlay").addEventListener("click", (e) => {
-  if (state.mode !== "xr" || state.locked) return;
-  if (e.target.closest("button, input, label, .panel")) return;
-
-  if (reticle.visible) {
-    placeArtAtReticle();
-  } else if (!state.xrPlaced) {
-    placeArtInFrontOfCamera(1.6);
-  }
 });
 
 el.btnPlaceFront.addEventListener("click", () => {
@@ -445,11 +502,16 @@ el.btnStartXr.addEventListener("click", async () => {
     setStatus("AR Espacial no disponible aquí (requiere Android + ARCore). Prueba «Modo Calco Rápido».");
     return;
   }
-  state.mode = "xr";
-  el.startScreen.classList.add("hidden");
-  el.controls.classList.remove("hidden");
-  el.modeBadge.textContent = "AR Espacial 3D";
-  hiddenArBtn.click();
+  try {
+    await startXRSession();
+    state.mode = "xr";
+    el.startScreen.classList.add("hidden");
+    el.controls.classList.remove("hidden");
+    el.modeBadge.textContent = "AR Espacial 3D";
+  } catch (err) {
+    state.mode = null;
+    setStatus("No se pudo iniciar AR: " + (err && err.message ? err.message : err));
+  }
 });
 
 el.btnStartCam.addEventListener("click", startCameraFallback);
@@ -537,6 +599,7 @@ document.getElementById("btn-reset").addEventListener("click", () => {
   if (state.mode === "xr") {
     artGroup.visible = false;
     state.xrPlaced = false;
+    clearAnchor();
     setStatus("Toca «📍 Frente» o busca el aro verde para colocar el boceto.");
   } else {
     state.camX = 0;
@@ -555,6 +618,7 @@ document.getElementById("btn-hide").addEventListener("click", () => {
   const fab = document.createElement("button");
   fab.id = "show-controls-fab";
   fab.type = "button";
+  fab.addEventListener("beforexrselect", (e) => e.preventDefault());
   fab.textContent = "⚙ Controles";
   fab.addEventListener("click", () => {
     el.controls.classList.remove("hidden");

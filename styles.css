@@ -29,7 +29,7 @@ html, body {
 #ui-overlay {
   position: fixed;
   inset: 0;
-  z-index: 10;
+  z-index: 40;
   pointer-events: none;
 }
 
@@ -262,7 +262,16 @@ input[type="range"] {
   position: fixed;
   right: 14px;
   bottom: max(14px, env(safe-area-inset-bottom));
-  z-index: 25;
+  z-index: 60;
   pointer-events: auto;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+}
+
+/* Durante la sesión AR, la página no debe tapar la cámara */
+html.xr-active, html.xr-active body {
+  background: transparent !important;
+}
+html.xr-active #fallback-video,
+html.xr-active #xr-container {
+  display: none;
 }
