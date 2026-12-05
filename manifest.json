@@ -1,0 +1,10 @@
+{
+  "name": "Mural AR Studio",
+  "short_name": "Mural AR",
+  "description": "Proyector de bocetos con anclaje giroscópico y por figura para muralistas.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#09090b",
+  "theme_color": "#09090b",
+  "orientation": "portrait"
+}
