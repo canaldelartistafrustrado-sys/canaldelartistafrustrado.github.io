@@ -1,0 +1,10 @@
+{
+  "name": "Mural AR Studio",
+  "short_name": "Mural AR",
+  "description": "Proyector de bocetos anclado a círculo rojo con cuadrado blanco.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#09090b",
+  "theme_color": "#09090b",
+  "orientation": "portrait"
+}
