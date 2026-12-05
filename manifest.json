@@ -1,0 +1,10 @@
+{
+  "name": "Mural AR Studio",
+  "short_name": "Mural AR",
+  "description": "Proyector de bocetos con motor de visión artificial óptica para muralistas y pintores.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#09090b",
+  "theme_color": "#09090b",
+  "orientation": "portrait"
+}
